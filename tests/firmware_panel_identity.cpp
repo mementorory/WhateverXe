@@ -6,7 +6,7 @@
 #include <cstdio>
 using namespace XELP;
 using namespace XELP::VBT;
-Ports parseInput(PanelFixture::Input &f){return parse(f.vbt.data(),f.vbt.size(),Family::AlderLakeP,panelEDID(f.op.data(),f.op.size()));}
+Ports parseInput(PanelFixture::Input &f,Family family=Family::AlderLakeP){return parse(f.vbt.data(),f.vbt.size(),family,panelEDID(f.op.data(),f.op.size()));}
 int main(){
  // Optional panel identity/backlight failures cannot remove HDMI-B. Check
  // the shared parser with Display12 and Display13 consumers, not just ADL-P.
@@ -75,6 +75,30 @@ int main(){
   ambiguous.op[0x1c00]=0;assert(parseInput(ambiguous).panel.valid);
   for(unsigned off:{0U,8U,20U,126U,127U}){auto bad=f;bad.op[0x1c04+off]^=1;assert(!parseInput(bad).panel.valid && parseInput(bad).hdmi(3).hdmi==2);}
   for(unsigned blocks:{0U,2U,3U}){auto bad=f;bad.op[0x1c00]=blocks;assert(!parseInput(bad).panel.valid);}
+  // Cleanly absent mailbox-5 EDID (no MBOX5 bit or zeroed MBOX5 payload)
+  // uses the Display13 profile-zero fallback only with intact BDB 41/42.
+  for(bool noBox:{false,true}) {
+   auto absent=f;
+   if(noBox)PanelFixture::w32(absent.op,0x58,0x04);
+   else memset(absent.op.data()+0x1c00,0,8192-0x1c00);
+   for(auto family:{Family::AlderLakeP,Family::RaptorLakeP,Family::AlderLakeN}) {
+    const auto p=parseInput(absent,family);
+    assert(p.valid() && p.panel.valid && p.panel.inferred && p.panel.type==0 && p.panel.pwmHz==200);
+    assert(PanelPower::nativePPS0(p,family,true));
+    const auto w=display13Fixed(p,0x7b,family);
+    assert(w.panel==1 && w.hdmi==2 && w.ddc[1]==2);
+   }
+   for(auto family:{Family::TigerLake,Family::AlderLakeS,Family::RaptorLakeS})
+    assert(!parseInput(absent,family).panel.valid);
+   auto badData=absent;badData.vbt[f.data+36]=0;assert(!parseInput(badData).panel.valid);
+   auto dupData=absent;dupData.block(42,0);dupData.finish();assert(!parseInput(dupData).panel.valid);
+   if(ptr){auto badPtr=absent;badPtr.vbt[f.ptr+1]^=1;assert(!parseInput(badPtr).panel.valid);}
+   auto badOp=absent;badOp.op[0]^=1;assert(!parseInput(badOp).panel.valid);
+   if(!noBox) {
+    auto badHdr=absent;PanelFixture::w32(badHdr.op,0x1c00,4);assert(!parseInput(badHdr).panel.valid);
+    for(unsigned off:{0x1c04U,0x1fffU}){auto residual=absent;residual.op[off]=1;assert(!parseInput(residual).panel.valid);}
+   }
+  }
   auto bad=f;bad.vbt[f.data+36]=0;assert(!parseInput(bad).panel.valid);
   if(ptr)for(unsigned off:{0U,1U,3U,6U,7U,9U,10U,144U}){bad=f;bad.vbt[f.ptr+off]^=1;assert(!parseInput(bad).panel.valid);}
   for(size_t n=0;n<f.vbt.size();++n)assert(!parse(f.vbt.data(),n,Family::AlderLakeP).valid());

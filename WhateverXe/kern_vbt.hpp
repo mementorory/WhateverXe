@@ -90,26 +90,41 @@ struct Ports {
 };
 // Mailbox 5 contains up to two complete EDID blocks. Only the product ID is
 // consumed, but validate the advertised EDID before using it as panel identity.
-inline const uint8_t *panelEDID(const void *data,size_t size) {
+// Distinguish a cleanly absent mailbox-5 EDID from corrupt identity data.
+struct PanelIdentity {
+    const uint8_t *edid {};
+    bool absent {};
+    constexpr PanelIdentity()=default;
+    constexpr PanelIdentity(const uint8_t *p):edid(p){}
+    constexpr PanelIdentity(const uint8_t *p,bool a):edid(p),absent(a){}
+};
+inline PanelIdentity panelEDID(const void *data,size_t size) {
     const auto b=static_cast<const uint8_t *>(data);
-    if(!b || size<8192 || !(u32(b+0x58)&0x10))return nullptr;
-    const auto blocks=u32(b+0x1c00)&3;
+    if(!b || size<8192 || memcmp(b,"IntelGraphicsMem",16) || u32(b+16)<8)return {};
+    if(!(u32(b+0x58)&0x10))return {nullptr,true};
+    const auto header=u32(b+0x1c00);
+    const auto blocks=header&3;
     const auto e=b+0x1c04;
+    if(!blocks) {
+        if(header)return {};
+        for(size_t i=0x1c04;i<8192;++i)if(b[i])return {};
+        return {nullptr,true};
+    }
     const uint8_t signature[]={0,255,255,255,255,255,255,0};
-    if(!blocks || blocks>2 || memcmp(e,signature,8) || e[126]+1!=blocks || !(e[20]&0x80))return nullptr;
+    if(blocks>2 || memcmp(e,signature,8) || e[126]+1!=blocks || !(e[20]&0x80))return {};
     for(unsigned n=0;n<blocks;++n) {
         uint8_t sum=0;for(unsigned i=0;i<128;++i)sum+=e[128*n+i];
-        if(sum)return nullptr;
+        if(sum)return {};
     }
-    return e;
+    return {e,false};
 }
 // BDB 41 offsets are relative to the BDB; BDB 42 stores FP/DTD/PNP records.
 // Only identity is consumed here, never the firmware mode timing. Validate the
 // complete pointer layout, including the historical six-byte FP size hole.
 inline uint16_t panelMatches(const uint8_t *b,const uint8_t *ptr,size_t ptrSize,
-                             const uint8_t *data,size_t dataSize,const uint8_t *edid,bool &complete) {
+                             const uint8_t *data,size_t dataSize,PanelIdentity identity,bool &complete) {
     complete=false;
-    if(!edid || !data)return 0;
+    if((!identity.edid && !identity.absent) || !data)return 0;
     size_t stride=66,fp=38;
     if(ptr) {
         if(ptrSize<145 || ptr[0]!=3 || ptr[3]<32 || ptr[6]!=18 || ptr[9]!=10)return 0;
@@ -130,9 +145,11 @@ inline uint16_t panelMatches(const uint8_t *b,const uint8_t *ptr,size_t ptrSize,
                u16(q)!=base || u16(q+3)!=base+fp || u16(q+6)!=base+fp+18)return 0;
         }
         if(u16(data+at+fp-2)!=0xffff)return 0;
-        const auto id=data+at+fp+18;
-        if(!memcmp(id,edid+8,10))exact|=1U<<n;
-        else if(!memcmp(id,edid+8,8) && !u16(id+8))undated|=1U<<n;
+        if(identity.edid) {
+            const auto id=data+at+fp+18;
+            if(!memcmp(id,identity.edid+8,10))exact|=1U<<n;
+            else if(!memcmp(id,identity.edid+8,8) && !u16(id+8))undated|=1U<<n;
+        }
     }
     complete=true;
     return exact?exact:undated;
@@ -147,7 +164,7 @@ inline bool samePanelFacts(const Ports::Panel &a,const Ports::Panel &b) {
 }
 // Optional panel facts must never weaken General Definitions admission or
 // make an unrelated malformed firmware tail reject usable connector facts.
-inline void panelFacts(const uint8_t *b,size_t header,size_t size,Ports &ports,const uint8_t *identity,uint16_t handle,Family family) {
+inline void panelFacts(const uint8_t *b,size_t header,size_t size,Ports &ports,PanelIdentity identity,uint16_t handle,Family family) {
     const uint8_t *options=nullptr,*edp=nullptr,*power=nullptr,*backlight=nullptr;
     size_t optionsSize=0,edpSize=0,powerSize=0,backlightSize=0,ptrSize=0,dataSize=0;
     const uint8_t *ptr=nullptr,*data=nullptr;bool identityDuplicate=false;
@@ -229,7 +246,7 @@ inline uint32_t ddi(Family family,uint32_t dvo) {
     }
     return PortCount;
 }
-inline Ports parse(const void *data,size_t length,Family family,const uint8_t *identity=nullptr) {
+inline Ports parse(const void *data,size_t length,Family family,PanelIdentity identity={}) {
     Ports r;
     if(!data || !length)return r;
     if(displayAdapter(family)==DisplayAdapter::Unknown){r.status=Status::Platform;return r;}
