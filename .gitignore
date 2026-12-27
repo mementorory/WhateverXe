@@ -3,3 +3,9 @@ Lilu.kext
 MacKernelSDK
 __pycache__/
 .DS_Store
+config.plist
+DSDT.aml
+*.aml
+*.ioreg
+*.log
+EFI/
