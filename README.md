@@ -1,9 +1,36 @@
-# WhateverXe
+# WhateverXe (Fork with Empty OpRegion Mailbox 5 eDP Patch)
 
-[日本語](README_ja.md)
+[Português (Brasil)](README.pt-BR.md) | [日本語](README_ja.md)
+
+This repository is a public fork of [b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe) (based on **WhateverXe 0.9.0**) that adds a targeted fix enabling internal eDP handoff and **Metal graphics acceleration on macOS 15 Sequoia** for Alder Lake / Raptor Lake laptops whose BIOS leaves Intel OpRegion Mailbox 5 EDID empty (validated on **ASUS Vivobook 15 X1504V**, Intel Core i5-1334U, Intel Iris Xe `8086:A7A1`).
+
+> **Disclaimer:** Modifying OpenCore, ACPI, or kexts can prevent macOS from booting. Always keep a tested rescue USB flash drive with a working EFI backup before making any changes.
 
 WhateverXe is a Lilu plugin, derived from WhateverGreen, that adapts Apple graphics drivers for selected Intel Xe-LP integrated GPUs.
-Use the latest releases of [WhateverXe](https://github.com/b00t0x/WhateverXe/releases) and [WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics/releases) together. See [CHANGELOG](CHANGELOG.md) for release notes.
+Use this fork's **RELEASE** `WhateverXe.kext` together with the latest upstream [WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics/releases) and [AMFIAnchor](https://github.com/b00t0x/AMFIAnchor/releases/latest) releases. See [CHANGELOG](CHANGELOG.md) for upstream release notes.
+
+## What Changed in This Fork
+
+Compared to upstream `b00t0x/WhateverXe` (`v0.9.0`, commit `6a92835`), this fork contains one focused change (commit `ffff3ed` on branch `fix-x1504v-empty-mbox5`):
+
+- **Problem solved (7 MB / `No Kext Loaded` / no Metal):** Some Alder Lake / Raptor Lake laptop firmwares (including the ASUS Vivobook 15 X1504V) set VBT BDB 40 `panel_type = 0xFF` (select panel by PnP ID from BDB 42) while leaving Intel OpRegion Mailbox 5 completely zeroed (`blocks = 0`) or absent. In upstream 0.9.0, `XELP::VBT::panelEDID()` returned `nullptr` for both a cleanly absent Mailbox 5 and a corrupted EDID, preventing `panelFacts()` from using the existing Linux `i915`-style profile-0 fallback. As a result, the internal eDP panel was rejected, the active eDP GOP was not recognized, framebuffer/accelerator preflight failed, and macOS stayed on the unaccelerated 7 MB firmware framebuffer without Metal.
+- **Code change — [`WhateverXe/kern_vbt.hpp`](WhateverXe/kern_vbt.hpp):**
+  - Introduces `XELP::VBT::PanelIdentity` (`edid`, `absent`) to distinguish a cleanly absent OpRegion Mailbox 5 EDID from corrupt identity data.
+  - Validates the OpRegion header (`IntelGraphicsMem`, size >= 8) in `panelEDID()` and marks `absent = true` only when Mailbox 5 is not advertised (`!(boxes & 0x10)`) or when the Mailbox 5 header is `0` with its entire payload (`0x1c04..0x1fff`) zeroed.
+  - Validates full BDB 41/42 structural integrity (no duplicate blocks, valid pointer layout if present, and all 16 `0xFFFF` terminators) in `panelMatches()` before allowing the existing profile-0 fallback (`ports.panel.inferred = true`) on Alder Lake-H/P/U, Raptor Lake-H/P/U, and Alder Lake-N.
+  - Strictly preserves rejection for corrupt EDIDs (invalid signature, checksum, or block counts `2`/`3`), non-zero reserved header bits, residual non-zero Mailbox 5 bytes, malformed BDB 41/42 tables, and Tiger Lake / Alder Lake-S / Raptor Lake-S paths.
+- **Unit tests & contract docs — [`tests/firmware_panel_identity.cpp`](tests/firmware_panel_identity.cpp) and [`tests/README.md`](tests/README.md):**
+  - Adds coverage for cleanly absent Mailbox 5 EDID (both zeroed payload and absent Mailbox 5 flag) across Alder Lake-P, Raptor Lake-P, and Alder Lake-N, while retaining strict rejection checks for corrupt EDIDs, residual Mailbox 5 bytes, malformed/duplicate BDB 41/42 blocks, and unsupported families.
+- **Unchanged upstream components:** `AMFIAnchor`, `AMFIAnchorInjector.kext`, and the `WhateverXe-Graphics` AuxKC installer are **not** modified in this repository; they are used directly from upstream releases alongside the OpenCore prerequisites below to ensure AuxKC builds and loads cleanly.
+
+## Validated Hardware & Environment
+
+- **Laptop:** ASUS Vivobook 15 X1504V
+- **CPU / iGPU:** Intel Core i5-1334U (Raptor Lake-U), Intel Iris Xe Graphics (`8086:A7A1`, rev `04`, 80 EU)
+- **Internal display:** eDP (1920×1080)
+- **BIOS DVMT Pre-Allocated:** 64 MB (works natively without `-igfxdvmt` or `framebuffer-stolenmem`)
+- **macOS:** macOS 15 Sequoia
+- **Bootloader:** OpenCore (with upstream `Lilu`, `AMFIAnchor` + `AMFIAnchorInjector`, and `WhateverXe-Graphics` AuxKC)
 
 ## Compatibility
 
@@ -26,7 +53,7 @@ Sequoia and Tahoe accept compatible updates within their OS family. Future Apple
 - Alder Lake-H: 96-EU configurations, including single-channel operation.
 - Alder Lake-P: 96-EU configurations.
 - Alder Lake-S: UHD Graphics 770.
-- Raptor Lake-U: 48-EU configurations.
+- Raptor Lake-U: 48- and 80-EU configurations (including internal eDP with empty OpRegion Mailbox 5 on ASUS Vivobook 15 X1504V).
 
 See [tested features and known issues](#tested-features-and-known-issues) for OS coverage and display configurations. PCI IDs are listed in [device selection](docs/device-selection.md).
 
@@ -36,7 +63,7 @@ See [tested features and known issues](#tested-features-and-known-issues) for OS
 - Other supported Alder Lake-N / Twin Lake configurations.
 - Other supported Alder Lake-H/P/U and Raptor Lake-H/P/U configurations.
 - Other supported Alder Lake-S/HX and Raptor Lake-S/HX configurations.
-- Internal eDP on Alder Lake-N / Twin Lake and Alder Lake-H/P/U / Raptor Lake-H/P/U outside the tested ThinkPad X13 Gen 3 configuration. Brightness control supports PCH PWM and standard VESA AUX. Panel-specific OLED and Intel HDR brightness controls remain unverified.
+- Internal eDP on Alder Lake-N / Twin Lake and Alder Lake-H/P/U / Raptor Lake-H/P/U outside the tested ThinkPad X13 Gen 3 and ASUS Vivobook 15 X1504V configurations. Brightness control supports PCH PWM and standard VESA AUX. Panel-specific OLED and Intel HDR brightness controls remain unverified.
 
 ### Further implementation required
 
@@ -47,15 +74,42 @@ See [tested features and known issues](#tested-features-and-known-issues) for OS
 - Xe-LPG, including Meteor Lake integrated graphics.
 - Xe2 and later graphics architectures.
 
-## Installation
+## OpenCore & BIOS Prerequisites
 
-1. Add Lilu 1.7.2 or later and `WhateverXe.kext` from the **RELEASE** ZIP to OpenCore, with WEX after Lilu. Install [AMFIAnchor](https://github.com/b00t0x/AMFIAnchor/releases/latest) and [`AMFIAnchorInjector.kext`](https://github.com/b00t0x/AMFIAnchor/tree/main/Injectors) as described in the [OpenCore instructions](https://github.com/b00t0x/AMFIAnchor/blob/main/README.md#install-with-opencore).
-2. Set `csr-active-config=03080000` (`0x803`) and apply the [configuration](#configuration).
-3. Boot the target macOS, install the latest [WhateverXe Graphics pkg](https://github.com/b00t0x/WhateverXe-Graphics/releases), then restart. [Package installation and removal](https://github.com/b00t0x/WhateverXe-Graphics#install).
+Before installing `WhateverXe-Graphics` and rebuilding AuxKC, confirm these required settings (always test on a rescue USB EFI first):
 
-If upgrading from AMFIPass 1.4.1 Mod, remove its OpenCore entry. Keep AMFI enabled. WhateverGreen and WhateverXe must not be enabled together. `amfi=0x80` and `ipc_control_port_options=0` are unnecessary.
+- **OpenCore kexts (exact ordering):**
+  1. `Lilu.kext` (1.7.2 or later)
+  2. `WhateverXe.kext` from this fork's **RELEASE** build (must load **after** `Lilu.kext`)
+  3. [AMFIAnchor](https://github.com/b00t0x/AMFIAnchor/releases/latest) and [`AMFIAnchorInjector.kext`](https://github.com/b00t0x/AMFIAnchor/tree/main/Injectors) configured per the [AMFIAnchor OpenCore instructions](https://github.com/b00t0x/AMFIAnchor/blob/main/README.md#install-with-opencore)
+- **Disable conflicting kexts/patches:**
+  - Do **not** enable `WhateverGreen.kext` together with `WhateverXe.kext`.
+  - If migrating from `AMFIPass 1.4.1 Mod`, remove it from OpenCore. Keep AMFI enabled (`amfi=0x80` and `ipc_control_port_options=0` are unnecessary).
+  - If you use [OCLP](https://github.com/dortania/OpenCore-Legacy-Patcher) for other root patches, load OCLP's `AMFIPass` after `AMFIAnchor` and `AMFIAnchorInjector`.
+- **Kernel & SIP settings in `config.plist`:**
+  - `Kernel > Quirks > DisableIoMapper = True` (required so the iGPU uses physical DMA without the system IOMapper/VT-d mapper).
+  - Standard 12th/13th Gen Intel CPUID emulation (`Kernel > Emulate > Cpuid1Data` / `Cpuid1Mask`) as required by OpenCore to boot macOS on Alder Lake / Raptor Lake CPUs.
+  - `NVRAM > Add > 7C436110-AB2A-4BBB-A880-FE41995C9F82 > csr-active-config = 03080000` (`0x803`) so macOS allows installing and rebuilding the AuxKC.
+- **Required `boot-args`:**
+  ```text
+  -allow3d -disablegfxfirmware
+  ```
+- **iGPU `DeviceProperties`:**
+  - Do **not** spoof `device-id` or `AAPL,ig-platform-id`; GPU selection is automatic.
+- **BIOS DVMT Pre-Allocated:**
+  - **96 MB** is recommended where available in BIOS/UEFI.
+  - **64 MB** (such as on ASUS Vivobook 15 X1504V) works natively — `-igfxdvmt` and `framebuffer-stolenmem` are **not** required.
+  - Only if BIOS DVMT is fixed at **60 MB**, add `-igfxdvmt` and set the `DeviceProperties` listed under [DVMT](#dvmt).
 
-Graphics installs under `/Library` and rebuilds AuxKC without patching System files or snapshots. Restore an old Xe System patch before installing. If you use [OCLP](https://github.com/dortania/OpenCore-Legacy-Patcher) for other root patches, load OCLP's AMFIPass after AMFIAnchor and its injector.
+## Installation & Metal Verification
+
+1. **Back up and prepare a rescue USB:** Copy your working EFI to a bootable USB flash drive before making changes.
+2. **Update OpenCore:** Add `Lilu.kext` (1.7.2+), the **RELEASE** `WhateverXe.kext` built from this fork (after Lilu), `AMFIAnchor`, and `AMFIAnchorInjector.kext`. Apply all settings from [OpenCore & BIOS Prerequisites](#opencore--bios-prerequisites) and [Configuration](#configuration).
+3. **Boot macOS and install Graphics (AuxKC):** Boot macOS 15 Sequoia with the updated OpenCore configuration, install the latest [WhateverXe Graphics pkg](https://github.com/b00t0x/WhateverXe-Graphics/releases) following the [package install guide](https://github.com/b00t0x/WhateverXe-Graphics#install), wait for the AuxKC rebuild to finish without errors, and restart.
+   - `WhateverXe-Graphics` installs under `/Library` and rebuilds AuxKC without patching System files or snapshots. If you previously installed an older Xe System root patch, restore it before installing.
+4. **Verify Metal acceleration:**
+   - Open **Apple menu → About This Mac → More Info → System Report → Graphics/Displays**.
+   - Confirm that your iGPU shows **Intel Iris Xe Graphics**, proper VRAM (no longer `7 MB`), and **Metal Support: Metal 3** (and no longer `No Kext Loaded`).
 
 ## Configuration
 
@@ -69,7 +123,7 @@ Add to OpenCore's `boot-args`:
 
 ### DVMT
 
-Set **DVMT Pre-Allocated to 96MB** in BIOS/UEFI where possible.
+Set **DVMT Pre-Allocated to 96MB** in BIOS/UEFI where possible (64MB also works natively without extra DVMT overrides).
 If it is fixed at **60MB**, also add `-igfxdvmt` and set these iGPU properties under `DeviceProperties > Add` (usually `PciRoot(0x0)/Pci(0x2,0x0)`):
 
 | Property | Type | Value (hex) |
@@ -77,7 +131,7 @@ If it is fixed at **60MB**, also add `-igfxdvmt` and set these iGPU properties u
 | `framebuffer-patch-enable` | Data | `01000000` |
 | `framebuffer-stolenmem` | Data | `0000C003` |
 
-These settings are unnecessary at 96MB and do not increase firmware-allocated memory.
+These settings are unnecessary at 64MB or 96MB and do not increase firmware-allocated memory.
 
 ### Other settings
 
@@ -97,7 +151,7 @@ The common regression checks cover Metal, OpenGL, OpenCL, hardware H.264 encode/
 | Tiger Lake laptops | Big Sur–Tahoe: 48 EU, internal eDP and brightness, HDMI/USB-C, up to three displays and display off/on |
 | Alder Lake-N mini PCs | Big Sur–Tahoe: 16/24 EU, two 1080p60 HDMI displays and display off/on |
 | Alder Lake-N / Twin Lake laptops | MicroPC 2 and MiniBook X N100 on Big Sur/Tahoe: MIPI DSI, brightness, rotation, display off/on and HDMI/USB-C coexistence. MicroPC 2: HiDPI and up to three displays; MiniBook X N100: optional 60 Hz |
-| Raptor Lake-U laptop | MiniBook X U300 on Big Sur/Tahoe: internal MIPI DSI, brightness, rotation, HiDPI and up to two USB-C displays. Internal panel: 50 Hz; optional 60 Hz also tested on Big Sur |
+| Raptor Lake-U laptops | MiniBook X U300 on Big Sur/Tahoe: internal MIPI DSI, brightness, rotation, HiDPI and up to two USB-C displays (50 Hz; optional 60 Hz on Big Sur). ASUS Vivobook 15 X1504V (i5-1334U, 80 EU) on Sequoia: internal eDP (1920×1080) and Metal acceleration via empty-Mailbox-5 fallback |
 | Alder Lake-H | Big Sur–Tahoe: 96 EU, three displays using HDMI and a DP-to-HDMI adapter. Single-channel `4626` graphics acceleration checked on Big Sur |
 | Alder Lake-P laptop | ThinkPad X13 Gen 3 on Sequoia/Tahoe: internal eDP (1920×1200), brightness, display off/on and up to three displays using HDMI and USB-C. On Tahoe, we also tested starting up with the lid closed on HDMI or USB-C and opening the lid to use the internal display |
 | Alder Lake-S | Big Sur–Tahoe: UHD 770, HDMI/DP/USB-C and up to three displays; Safari video, with Widevine checked on Big Sur/Tahoe |
@@ -132,11 +186,11 @@ python3 tools/build.py --release
 python3 tools/test.py
 ```
 
-Output is under `build/`. AppleIntelTGLCompat is built here and distributed through Graphics. Optional exact-donor tests accept `--donor` and `--accelerator` paths.
+Output is under `build/`. AppleIntelTGLCompat is built here and distributed through Graphics. Optional exact-donor tests accept `--donor` and `--accelerator` paths. You can also build **DEBUG** and **RELEASE** packages via GitHub Actions (`CI` workflow using `workflow_dispatch`).
 
 ## License and credits
 
-WhateverXe retains WhateverGreen's copyright notices and BSD-3-Clause license.
+All core driver architecture, donor patches, and testing infrastructure belong to the upstream **[b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe)** project. WhateverXe retains WhateverGreen's copyright notices and BSD-3-Clause license.
 See [LICENSE.txt](LICENSE.txt). Lilu and MacKernelSDK are separate dependencies.
 
 Thanks to [JulioNectar/XPS13Plus](https://github.com/JulioNectar/Hackintosh-XPS13Plus-IrisXe-Tahoe) for sharing its Xe graphics work. Its compiler adapter and LLVM bridge informed the OS-native AIR conversion used in WhateverXe Graphics.

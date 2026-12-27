@@ -1,9 +1,10 @@
 # WhateverXe
 
-[English](README.md)
+[English](README.md) | [Português (Brasil)](README.pt-BR.md)
 
 WhateverXeは、WhateverGreenを基に開発した、一部のIntel Xe-LP内蔵GPU向けにAppleのグラフィックスドライバーを適応させるLiluプラグインです。
-[WhateverXe](https://github.com/b00t0x/WhateverXe/releases)と[WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics/releases)は両方とも最新版を使用してください。変更点は[CHANGELOG](CHANGELOG.md)を参照してください。
+このフォークは[b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe)（0.9.0ベース）に、OpRegion Mailbox 5のEDIDが空のAlder Lake / Raptor LakeノートPC向け内蔵eDPフォールバック修正（ASUS Vivobook 15 X1504V・macOS 15 Sequoiaで検証）を追加しています。
+[WhateverXe](https://github.com/b00t0x/WhateverXe/releases)と[WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics/releases)は最新版を使用してください。変更点は[CHANGELOG](CHANGELOG.md)を参照してください。
 
 ## 対応範囲
 
@@ -26,7 +27,7 @@ SequoiaとTahoeは同じOS系列内の互換性のある更新に対応します
 - Alder Lake-H：シングルチャネルを含む96 EU構成。
 - Alder Lake-P：96 EU構成。
 - Alder Lake-S：UHD Graphics 770。
-- Raptor Lake-U：48 EU構成。
+- Raptor Lake-U：48 EU・80 EU構成（ASUS Vivobook 15 X1504Vの空Mailbox 5内蔵eDPを含む）。
 
 OS別の範囲と表示構成は[動作確認済みの機能と既知の問題](#動作確認済みの機能と既知の問題)、PCI IDは[デバイス選択](docs/device-selection.md)を参照してください。
 
@@ -36,7 +37,7 @@ OS別の範囲と表示構成は[動作確認済みの機能と既知の問題](
 - 対応IDの他のAlder Lake-N / Twin Lake構成。
 - 対応IDの他のAlder Lake-H/P/U・Raptor Lake-H/P/U構成。
 - 対応IDの他のAlder Lake-S/HX・Raptor Lake-S/HX構成。
-- Alder Lake-N / Twin LakeとAlder Lake-H/P/U / Raptor Lake-H/P/Uの内蔵eDPのうち、検証したThinkPad X13 Gen 3以外の構成。輝度制御はPCH PWMと標準VESA AUXに対応し、OLED固有・Intel HDR方式の輝度制御は未検証です。
+- Alder Lake-N / Twin LakeとAlder Lake-H/P/U / Raptor Lake-H/P/Uの内蔵eDPのうち、検証したThinkPad X13 Gen 3およびASUS Vivobook 15 X1504V以外の構成。輝度制御はPCH PWMと標準VESA AUXに対応し、OLED固有・Intel HDR方式の輝度制御は未検証です。
 
 ### 対応に追加改修が必要
 
@@ -69,7 +70,7 @@ OpenCoreの`boot-args`に追加します。
 
 ### DVMT
 
-BIOS/UEFIで設定できる場合は、**DVMT Pre-Allocatedを96MB**にします。
+BIOS/UEFIで設定できる場合は、**DVMT Pre-Allocatedを96MB**にします（64MBも追加設定なしでそのまま動作します）。
 **60MB固定**の場合は、`-igfxdvmt`を追加し、`DeviceProperties > Add`のiGPU（通常は`PciRoot(0x0)/Pci(0x2,0x0)`）に以下を設定します。
 
 | Property | 型 | 値（hex） |
@@ -77,7 +78,7 @@ BIOS/UEFIで設定できる場合は、**DVMT Pre-Allocatedを96MB**にします
 | `framebuffer-patch-enable` | Data | `01000000` |
 | `framebuffer-stolenmem` | Data | `0000C003` |
 
-96MBの場合はこれらの設定は不要です。firmwareが確保するメモリを増やす設定ではありません。
+64MB・96MBの場合はこれらの設定は不要です。firmwareが確保するメモリを増やす設定ではありません。
 
 ### その他の設定
 
@@ -97,7 +98,7 @@ BIOS/UEFIで設定できる場合は、**DVMT Pre-Allocatedを96MB**にします
 | Tiger Lakeラップトップ | Big Sur〜Tahoe：48 EU、内蔵eDPと輝度調整、HDMI/USB-C、最大3画面・消灯復帰 |
 | Alder Lake-NミニPC | Big Sur〜Tahoe：16/24 EU、1080p60のHDMI 2画面・消灯復帰 |
 | Alder Lake-N / Twin Lakeラップトップ | Big Sur・Tahoe：MicroPC 2・MiniBook X N100のMIPI DSI・輝度・回転・消灯復帰・HDMI/USB-C共存。MicroPC 2はHiDPI・最大3画面、MiniBook X N100は任意設定の60 Hzも確認 |
-| Raptor Lake-Uラップトップ | Big Sur・Tahoe：MiniBook X U300の内蔵MIPI DSI・輝度・回転・HiDPI・USB-C外部2画面。内蔵は50 Hz、Big Surでは任意設定の60 Hzも確認 |
+| Raptor Lake-Uラップトップ | Big Sur・Tahoe：MiniBook X U300の内蔵MIPI DSI・輝度・回転・HiDPI・USB-C外部2画面（50 Hz、Big Surは任意設定60 Hzも確認）。Sequoia：ASUS Vivobook 15 X1504V（i5-1334U・80 EU）の内蔵eDP（1920×1080）と空Mailbox 5フォールバックによるMetal加速 |
 | Alder Lake-H | Big Sur〜Tahoe：96 EU、HDMIとDP→HDMI変換器による3画面。シングルチャネル構成の`4626`でもBig Surの加速を確認 |
 | Alder Lake-Pラップトップ | Sequoia・Tahoe：ThinkPad X13 Gen 3の内蔵eDP（1920×1200）・輝度調整・消灯復帰・HDMI/USB-C併用で最大3画面。TahoeではHDMIまたはUSB-Cでの閉蓋起動と開蓋時の内蔵画面の点灯も確認 |
 | Alder Lake-S | Big Sur〜Tahoe：UHD 770、HDMI/DP/USB-C、最大3画面、Safari動画。WidevineはBig Sur/Tahoeで確認 |
